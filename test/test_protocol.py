@@ -144,3 +144,97 @@ def test_covariance():
     assert msg.fix(p, c).position_covariance_type == 0
     with pytest.raises(ValueError):
         msg.cov(data[:-1], Header())
+
+
+def test_horizontal_covariance():
+    import pytest
+    p = msg.pvt(bytes(92), Header())
+    p.gps_fix.fix_type = 3
+    p.gnss_fix_ok = True
+    # Horizontal eigenvalues 1 and 5, with nonzero Up cross-covariances.
+    c = msg.cov(struct.pack('<IBBB9x12f', 0, 0, 1, 1, 3, 2, -1, 3, 1, 9,
+                            *range(6)), Header())
+    original = [3, 2, -1, 2, 3, 1, -1, 1, 9]
+    for policy in (msg.HorizontalCovariance(), msg.HorizontalCovariance(floor=0.5)):
+        f = msg.fix(p, c)
+        policy.apply(f)
+        assert list(f.position_covariance) == original
+        assert f.position_covariance_type == 3
+    for multiplier, floor, diag, cross in [(1, 3, 4, 1), (2, 0, 6, 4),
+                                           (2, 3, 6.5, 3.5), (1, 6, 6, 0)]:
+        f = msg.fix(p, c)
+        msg.HorizontalCovariance(multiplier, floor).apply(f)
+        assert list(f.position_covariance) == pytest.approx(
+            [diag, cross, -1, cross, diag, 1, -1, 1, 9])
+        assert f.position_covariance_type == 1
+        assert msg.position_enu(c) == original
+
+
+def test_horizontal_fallback_and_unknown():
+    p = msg.pvt(bytes(92), Header())
+    policy = msg.HorizontalCovariance(2.0, 3.0)
+    for valid, kind in [(False, 3), (True, 2)]:
+        p.gnss_fix_ok = valid
+        p.gps_fix.fix_type = kind
+        f = msg.fix(p)
+        policy.apply(f)
+        assert f.position_covariance_type == 0
+        assert not any(f.position_covariance)
+    p.gps_fix.fix_type = 3
+    p.v_acc = 5000
+    for p.h_acc, expected in [(1000, 3), (3000, 9)]:
+        f = msg.fix(p)
+        policy.apply(f)
+        assert list(f.position_covariance) == [expected, 0, 0, 0, expected, 0, 0, 0, 25]
+        assert f.position_covariance_type == 1
+
+
+def test_invalid_horizontal_settings():
+    import pytest
+    for value in (math.nan, math.inf, -1.0):
+        with pytest.raises(ValueError):
+            msg.HorizontalCovariance(floor=value)
+    for value in (math.nan, math.inf, 0.5, 0.0, -1.0):
+        with pytest.raises(ValueError):
+            msg.HorizontalCovariance(multiplier=value)
+
+
+def test_node_covariance_publication():
+    """Exercise parameter declaration, NAV-COV and timeout fallback without hardware."""
+    from unittest.mock import Mock, patch
+    import rclpy
+    from ublox_f10n_node.f10n import F10N
+
+    for extra, expected in [
+            ([], [(3, [2, 1, 8]), (1, [0.5, 0.5, 25])]),
+            (['-p', 'horizontal_covariance_floor:=3.0'], [(1, [3, 3, 8]), (1, [3, 3, 25])]),
+            (['-p', 'horizontal_covariance_multiplier:=2.0'], [(1, [4, 2, 8]), (1, [1, 1, 25])])]:
+        rclpy.init(args=['--ros-args', '-r', '__ns:=/f10n_test', *extra])
+        try:
+            node = F10N()
+            try:
+                node.fix_pub = Mock()
+                raw = Mock()
+                node.outputs[0x36] = (msg.cov, raw)
+                stream = packet(5, 1, bytes([6, 138]))
+                for epoch in (0, 200):
+                    data = bytearray(92)
+                    struct.pack_into('<I16xBB18xII', data, 0, epoch, 3, 1, 1000, 5000)
+                    stream += packet(1, 7, data)
+                stream += packet(1, 54, struct.pack(
+                    '<IBBB9x12f', 0, 0, 1, 1, 1, 0, 0, 2, 0, 8, *range(6)))
+                with patch('ublox_f10n_node.f10n.Serial') as serial, \
+                        patch('ublox_f10n_node.f10n.monotonic', side_effect=[0, 0.5]):
+                    serial.return_value.read.side_effect = [stream, b'']
+                    node.tick()
+                    node.tick()
+                fixes = [call.args[0] for call in node.fix_pub.publish.call_args_list]
+                assert [(f.position_covariance_type, list(f.position_covariance[::4]))
+                        for f in fixes] == expected
+                cov = raw.publish.call_args.args[0]
+                assert (cov.pos_cov_ee, cov.pos_cov_nn) == (2, 1)
+            finally:
+                node.close()
+                node.destroy_node()
+        finally:
+            rclpy.shutdown()

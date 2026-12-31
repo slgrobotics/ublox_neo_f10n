@@ -4,9 +4,11 @@ by AI and likely has not been reviewed by a human.
 
 Decode F10 UBX navigation payloads into ROS messages.
 """
+from dataclasses import dataclass
 from math import isfinite, nan
 from struct import unpack_from, iter_unpack
 
+import numpy as np
 from sensor_msgs.msg import NavSatFix, NavSatStatus
 from ublox_ubx_msgs.msg import UBXNavCov, UBXNavSig, SigData
 from ublox_ubx_msgs.msg import UBXNavPVT, UBXNavDOP, UBXNavStatus, UBXNavSat, SatInfo
@@ -78,6 +80,41 @@ def fix(m, covariance=None):
         f.position_covariance[8] = (m.v_acc * 0.001)**2
         f.position_covariance_type = NavSatFix.COVARIANCE_TYPE_APPROXIMATED
     return f
+
+
+@dataclass(frozen=True)
+class HorizontalCovariance:
+    """Inflate the horizontal block of a completed NavSatFix in place."""
+
+    multiplier: float = 1.0
+    floor: float = 0.0
+
+    def __post_init__(self):
+        if not isfinite(self.multiplier) or self.multiplier < 1.0:
+            raise ValueError('horizontal_covariance_multiplier must be finite and >= 1')
+        if not isfinite(self.floor) or self.floor < 0.0:
+            raise ValueError('horizontal_covariance_floor must be finite and >= 0')
+
+    def apply(self, fix):
+        if (fix.position_covariance_type == NavSatFix.COVARIANCE_TYPE_UNKNOWN or
+                (self.multiplier == 1.0 and self.floor == 0.0)):
+            return
+        c = fix.position_covariance
+        horizontal = np.array([[c[0], c[1]], [c[3], c[4]]]) * self.multiplier
+        if self.floor > 0:
+            # Adding variance along the principal axes preserves cross-covariances
+            # with Up and avoids shrinking the larger horizontal variance.
+            values, axes = np.linalg.eigh(horizontal)
+            if values[0] < self.floor:
+                if values[1] <= self.floor:
+                    horizontal = np.eye(2) * self.floor
+                else:
+                    horizontal += (self.floor - values[0]) * np.outer(axes[:, 0], axes[:, 0])
+            elif self.multiplier == 1.0:
+                return
+        c[0], c[4] = float(horizontal[0, 0]), float(horizontal[1, 1])
+        c[1] = c[3] = float(horizontal[0, 1])
+        fix.position_covariance_type = NavSatFix.COVARIANCE_TYPE_APPROXIMATED
 
 
 def dop(data, header):

@@ -4,7 +4,7 @@ Back to [Main Project Home](https://github.com/slgrobotics/articubot_one/wiki)
 
 # A ROS 2 driver for the u-blox NEO-F10N
 
-> **Note:** for other GPS types see [this guide](https://github.com/slgrobotics/robots_bringup/blob/main/Docs/Sensors/GPS.md). ZED-F9P RTK setup us described [here](https://github.com/slgrobotics/articubot_one/blob/lyrical/scripts/u-blox/README.md).
+> **Note:** for other GPS types see [this guide](https://github.com/slgrobotics/robots_bringup/blob/main/Docs/Sensors/GPS.md). ZED-F9P RTK setup is described [here](https://github.com/slgrobotics/articubot_one/blob/lyrical/scripts/u-blox/README.md).
 
 **Contents:**
 
@@ -15,6 +15,7 @@ Back to [Main Project Home](https://github.com/slgrobotics/articubot_one/wiki)
 - [Published topics](#published-topics)
 - [Signal monitoring](#signal-monitoring)
 - [Covariance handling](#covariance-handling)
+  - [Horizontal covariance tuning](#horizontal-covariance-tuning)
 - [Five-minute monitoring test](#five-minute-monitoring-test)
 - [Troubleshooting and tests](#troubleshooting-and-tests)
 
@@ -52,7 +53,7 @@ git clone --branch lyrical https://github.com/slgrobotics/ublox_dgnss.git
 ```
 
 Only `ublox_ubx_msgs` is needed from `ublox_dgnss`. With colcon installed
-and rosdep initialized, install the dependencies and build the driver
+and rosdep initialized, install the dependencies (including NumPy) and build the driver
 and its message package.
 
 ```bash
@@ -92,6 +93,8 @@ ros2 launch ublox_f10n_node f10n.launch.py
 | `rate_hz` | `5` | Navigation updates per second. Supported values are `1`, `2`, `4` and `5`. |
 | `frame_id` | `gps` | Frame ID in message headers. The driver does not publish a TF transform. |
 | `gps_l5_health_override` | `true` | Use GPS L1 health for the same satellite's L5 signal. |
+| `horizontal_covariance_multiplier` | `1.0` | Finite variance multiplier ≥ 1, applied before the floor. |
+| `horizontal_covariance_floor` | `0.0` | Finite minimum variance ≥ 0 in m² on each horizontal principal axis. |
 
 For example, to use a second adapter and a different antenna frame, stop
 the previous launch with Ctrl+C and run
@@ -184,8 +187,8 @@ fixes in order. A late covariance never replaces an already published fix.
 
 | `/fix.position_covariance_type` | When it applies |
 |---|---|
-| `3` — `KNOWN` | Matching NAV-COV has `pos_cor_valid` set, finite position entries and positive diagonal values. |
-| `1` — `APPROXIMATED` | A valid 3D position lacks usable matching covariance. The driver uses NAV-PVT accuracy estimates. |
+| `3` — `KNOWN` | Matching NAV-COV has `pos_cor_valid` set, finite position entries and positive diagonal values. The horizontal matrix is unchanged. |
+| `1` — `APPROXIMATED` | The driver adjusted NAV-COV or used NAV-PVT accuracy estimates for a 3D fix. |
 | `0` — `UNKNOWN` | No valid fix, or a 2D fix without usable matching covariance. |
 
 For known covariance, the driver converts the receiver's North-East-Down
@@ -212,6 +215,33 @@ For example, 3 m horizontal and 5 m vertical accuracy give diagonal
 values of 4.5, 4.5 and 25 m². Take the square root of each diagonal value
 to get the corresponding standard deviation in meters. Valid NAV-COV
 automatically takes priority again when it returns.
+
+### Horizontal covariance tuning
+
+The defaults pass through the receiver covariance. To reproduce Dragger's
+F10N settings in the standalone launch, run
+
+```bash
+ros2 launch ublox_f10n_node f10n.launch.py \
+  horizontal_covariance_multiplier:=1.0 horizontal_covariance_floor:=3.0
+```
+
+The driver first selects NAV-COV or the fallback described above. It then
+multiplies the East-North covariance block by the multiplier and raises
+each eigenvalue below the floor to the floor. These eigenvalues are the
+variances along the two principal axes of the uncertainty ellipse. For
+example, with variances of 1 and 5 m², a multiplier of 2 and a floor of
+3 m² produce 3 and 10 m². A multiplier of 4 doubles standard deviations.
+
+The adjustment affects only the horizontal covariance in `/fix`. It
+leaves the position, Up variance, cross-covariances with Up and raw
+`/ubx_nav_cov` unchanged. Unknown covariance stays unknown. An adjusted
+matrix is marked `APPROXIMATED`, even when the startup log names NAV-COV
+as its source. An inactive floor preserves `KNOWN` with a multiplier of 1.
+
+Dragger's F10N block applies the 3 m² floor on `/gps/fix`. The standalone
+default remains zero. See the [one-hour accuracy experiment](https://github.com/slgrobotics/ublox_neo_f10n/blob/main/README_ACCURACY.md)
+for the measurements and the limitations of this choice.
 
 ## Five-minute monitoring test
 
@@ -253,7 +283,7 @@ in 299 reports (99.3%). None showed BeiDou B2a ranging.
   Check for a later verification message. Receiving NAV-PVT alone does
   not confirm every requested setting.
 - **Unexpected covariance type.** Compare `itow` on NAV-PVT and NAV-COV
-  and check `pos_cor_valid`. Large values with type `3` reflect the
+  and check `pos_cor_valid` and both horizontal settings. Large values with type `3` reflect the
   receiver's own uncertainty, which can increase indoors.
 
 Run the package tests from the built workspace without a connected receiver.

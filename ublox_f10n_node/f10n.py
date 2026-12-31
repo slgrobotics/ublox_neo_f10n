@@ -29,6 +29,9 @@ class F10N(Node):
         hz = self.declare_parameter('rate_hz', 5).value
         self.hz = hz
         self.override = self.declare_parameter('gps_l5_health_override', True).value
+        self.horizontal = msg.HorizontalCovariance(
+            self.declare_parameter("horizontal_covariance_multiplier", 1.0).value,
+            self.declare_parameter("horizontal_covariance_floor", 0.0).value)
         self.command = configure(hz, self.override)
         if self.override:
             self.get_logger().warning(
@@ -36,6 +39,8 @@ class F10N(Node):
         self.interval = 1000 // hz
         self.get_logger().info(
             f'port={self.port} baud={self.baud} frame_id={self.frame} rate_hz={hz} '
+            f'horizontal_covariance_multiplier={self.horizontal.multiplier} '
+            f'horizontal_covariance_floor={self.horizontal.floor} m² '
             f'gps_l5_health_override={self.override} '
             'GPS L1/L5, Galileo E1/E5a, BeiDou B1C/B2a, COV every epoch, SAT and SIG 1 Hz, UBX only (RAM)')
         self.outputs = {
@@ -117,6 +122,8 @@ class F10N(Node):
                         self.get_logger().info('Using NAV-COV position covariance on /fix')
                     elif self.cov_type == NavSatFix.COVARIANCE_TYPE_APPROXIMATED:
                         self.get_logger().warning('Missing or invalid NAV-COV, using PVT accuracy')
+                # Report the input source before marking adjusted fixes as approximated.
+                self.horizontal.apply(fix)
                 self.fix_pub.publish(fix)
             if not self.confirmed and t > self.ack_deadline:
                 if self.read_attempts < 2:
