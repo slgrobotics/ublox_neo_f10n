@@ -2,7 +2,9 @@ Back to [Main Project Home](https://github.com/slgrobotics/articubot_one/wiki)
 
 -----------------------
 
-# ublox_neo_f10n — ROS 2 driver for the u-blox NEO-F10N
+# A ROS 2 driver for the u-blox NEO-F10N
+
+> **Note:** for other GPS types see [this guide](https://github.com/slgrobotics/robots_bringup/blob/main/Docs/Sensors/GPS.md). ZED-F9P RTK setup us described [here](https://github.com/slgrobotics/articubot_one/blob/lyrical/scripts/u-blox/README.md).
 
 **Contents:**
 
