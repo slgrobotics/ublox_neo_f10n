@@ -2,7 +2,7 @@ Back to [Main Project Home](https://github.com/slgrobotics/articubot_one/wiki)
 
 -----------------------
 
-# ublox_f10n_node
+# ublox_neo_f10n — ROS 2 driver for the u-blox NEO-F10N
 
 **Contents:**
 
@@ -13,6 +13,7 @@ Back to [Main Project Home](https://github.com/slgrobotics/articubot_one/wiki)
 - [Published topics](#published-topics)
 - [Signal monitoring](#signal-monitoring)
 - [Covariance handling](#covariance-handling)
+- [Five-minute monitoring test](#five-minute-monitoring-test)
 - [Troubleshooting and tests](#troubleshooting-and-tests)
 
 -------------
@@ -33,26 +34,29 @@ enables the GPS L5 health override by default for evaluation.** See
 
 ## Installation
 
-These instructions use ROS 2 Lyrical on Linux and a workspace at
-`~/gps_ws`. Place this package in `~/gps_ws/src/ublox_f10n_node`.
-It uses the `ublox_ubx_msgs` message definitions from the `lyrical`
-branch of `slgrobotics/ublox_dgnss`. Only the message package is needed
-from that repository.
+The repository is `ublox_neo_f10n`. The ROS 2 package name remains
+`ublox_f10n_node` for build, launch and test commands.
 
-If `~/gps_ws/src/ublox_dgnss` is missing, clone it once.
+These instructions use ROS 2 Lyrical on Linux. Clone the driver and its
+message dependency into the same workspace. Skip any repository you
+already have. If you moved the driver from `src/ublox_f10n_node`, keep
+only one copy of the package under `src` so colcon can identify it.
 
 ```bash
+mkdir -p ~/gps_ws/src
 cd ~/gps_ws/src
+git clone --branch main https://github.com/slgrobotics/ublox_neo_f10n.git
 git clone --branch lyrical https://github.com/slgrobotics/ublox_dgnss.git
 ```
 
-In a shell with ROS 2, colcon and rosdep installed and rosdep initialized,
-install the dependencies and build both packages.
+Only `ublox_ubx_msgs` is needed from `ublox_dgnss`. With colcon installed
+and rosdep initialized, install the dependencies and build the driver
+and its message package.
 
 ```bash
 source /opt/ros/lyrical/setup.bash
 cd ~/gps_ws
-rosdep install --from-paths src/ublox_f10n_node src/ublox_dgnss/ublox_ubx_msgs --ignore-src -r -y
+rosdep install --from-paths src/ublox_neo_f10n src/ublox_dgnss/ublox_ubx_msgs --ignore-src -r -y
 colcon build --packages-up-to ublox_f10n_node
 source install/setup.bash
 ```
@@ -206,6 +210,36 @@ For example, 3 m horizontal and 5 m vertical accuracy give diagonal
 values of 4.5, 4.5 and 25 m². Take the square root of each diagonal value
 to get the corresponding standard deviation in meters. Valid NAV-COV
 automatically takes priority again when it returns.
+
+## Five-minute monitoring test
+
+On December 31, 2026, the NEO-F10N ran in a basement for 300 seconds
+with the default launch settings, including the GPS L5 health override.
+All eight topics stayed active. The driver reported no warnings or errors
+during the monitoring window.
+
+| Check | Observed result |
+|---|---|
+| `/fix` | 1,501 messages at 5.0006 Hz, all with a 3D fix and `KNOWN` covariance |
+| Receiver timing | All 1,500 consecutive NAV-PVT intervals were 200 ms |
+| ROS delivery | Longest gap between `/fix` arrivals was 360.5 ms |
+| NAV-COV | 1,501 valid position matrices, zero fallbacks |
+| Covariance comparison | All nine ENU entries matched exactly for all 1,500 fixes paired with NAV-PVT and NAV-COV |
+
+The receiver reported the following estimates under indoor reception
+conditions. The test did not measure position error against a surveyed point.
+
+| Measurement | Minimum | Median | Maximum |
+|---|---:|---:|---:|
+| Satellites used | 7 | 9 | 9 |
+| Horizontal accuracy estimate | 9.40 m | 10.63 m | 17.44 m |
+| Vertical accuracy estimate | 13.07 m | 15.19 m | 27.85 m |
+| Position dilution of precision (PDOP) | 2.18 | 3.35 | 6.66 |
+| C/N₀ of signals used for ranging | 9 dB-Hz | 22 dB-Hz | 31 dB-Hz |
+
+Of the 301 NAV-SIG reports sampled at 1 Hz, **all 301 showed GPS L5
+ranging** (one to four signals, median three). Galileo E5a contributed
+in 299 reports (99.3%). None showed BeiDou B2a ranging.
 
 ## Troubleshooting and tests
 
