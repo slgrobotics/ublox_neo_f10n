@@ -47,11 +47,13 @@ message dependency into the same workspace. Skip any repository you
 already have. If you moved the driver from `src/ublox_f10n_node`, keep
 only one copy of the package under `src` so colcon can identify it.
 
+> **Tip:** review [this guide](https://github.com/slgrobotics/robots_bringup/blob/main/Docs/Sensors/PersistentUSB.md) for persistent serial names assignment.
+
 ```bash
-mkdir -p ~/gps_ws/src
-cd ~/gps_ws/src
-git clone --branch main https://github.com/slgrobotics/ublox_neo_f10n.git
-git clone --branch lyrical https://github.com/slgrobotics/ublox_dgnss.git
+mkdir -p ~/robot_ws/src
+cd ~/robot_ws/src
+git clone https://github.com/slgrobotics/ublox_neo_f10n.git
+git clone https://github.com/slgrobotics/ublox_dgnss.git
 ```
 
 Only `ublox_ubx_msgs` is needed from `ublox_dgnss`. With colcon installed
@@ -60,7 +62,7 @@ and its message package.
 
 ```bash
 source /opt/ros/lyrical/setup.bash
-cd ~/gps_ws
+cd ~/robot_ws
 rosdep install --from-paths src/ublox_neo_f10n src/ublox_dgnss/ublox_ubx_msgs --ignore-src -r -y
 colcon build --packages-up-to ublox_f10n_node
 source install/setup.bash
@@ -84,7 +86,7 @@ Start the standalone node with the defaults. Source the workspace in each
 new terminal, including terminals used for monitoring.
 
 ```bash
-source ~/gps_ws/install/setup.bash
+source ~/robot_ws/install/setup.bash
 ros2 launch ublox_f10n_node f10n.launch.py
 ```
 
@@ -291,7 +293,7 @@ in 299 reports (99.3%). None showed BeiDou B2a ranging.
 Run the package tests from the built workspace without a connected receiver.
 
 ```bash
-cd ~/gps_ws
+cd ~/robot_ws
 source install/setup.bash
 colcon test --packages-select ublox_f10n_node
 colcon test-result --test-result-base build/ublox_f10n_node --verbose
